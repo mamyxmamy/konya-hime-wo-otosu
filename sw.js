@@ -1,7 +1,7 @@
 /* 今夜、姫を堕とす サービスワーカー（v1.22.1）
    方針：HTMLは network-first（更新を取りこぼさない）、素材は cache-first＋実行時キャッシュ。
    版が上がったら CACHE の版番号を上げること（古いキャッシュは activate で削除される）。 */
-const CACHE = "konya-hime-v1.26.3";
+const CACHE = "konya-hime-v1.26.4";
 const CORE = [
   "./",
   "./index.html",

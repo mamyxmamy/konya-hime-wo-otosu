@@ -316,6 +316,8 @@ button{font-family:inherit;cursor:pointer}
 #bomb-cutin .l2{font-size:23px;font-weight:900;line-height:1.4;text-shadow:0 2px 10px rgba(255,93,162,.7);white-space:nowrap}
 #seq-overlay{position:absolute;inset:0;background:#000;z-index:12;display:none;align-items:center;justify-content:center;padding:28px;text-align:center}
 #clear-movie-wrap{position:absolute;inset:0;background:#000;z-index:13;display:none} /* v1.26.0：クリア時ムービー（本人が制作） */
+.vid-load{position:absolute;left:50%;bottom:12%;transform:translateX(-50%);z-index:30;display:none;color:#ffe9a8;background:rgba(10,5,20,.72);border:1px solid rgba(255,215,106,.55);border-radius:999px;padding:8px 18px;font-size:14px;letter-spacing:.12em;pointer-events:none;white-space:nowrap} /* v1.26.4：ムービー読み込み待ち表示 */
+.vid-load.on{display:block}
 #clear-movie-wrap.on{display:block}
 #clear-video{width:100%;height:100%;object-fit:contain;display:block} /* v1.26.2：coverだと端末の画面比によって横が切れるため、フレーム全体が見える contain に（本人の実機FB） */
 #seq-overlay.on{display:flex}
@@ -613,6 +615,7 @@ button{font-family:inherit;cursor:pointer}
   <!-- ===== Opening movie ===== -->
   <section id="scr-op" class="screen">
     <video id="op-video" src="assets/op-movie.mp4" playsinline preload="auto"></video>
+    <div class="vid-load">読み込み中…</div>
     <div id="op-skip">SKIP ≫</div>
   </section>
 
@@ -636,7 +639,7 @@ button{font-family:inherit;cursor:pointer}
         <button id="settings-close" class="btn-gold" style="width:100%;padding:11px;margin-top:8px">閉じる</button>
       </div>
     </div>
-    <div class="version">v1.26.3</div>
+    <div class="version">v1.26.4</div>
   </section>
 
   <!-- ===== Intro ===== -->
@@ -699,6 +702,7 @@ button{font-family:inherit;cursor:pointer}
   <!-- ===== Word input（v1.19.0：脳内ムービーのラストカットの上で入力） ===== -->
   <section id="scr-word" class="screen">
     <video id="brain-video" src="assets/brain-movie.mp4" playsinline muted preload="none"></video>
+    <div class="vid-load">読み込み中…</div>
     <div class="tap-hint" id="brain-skip">タップでスキップ</div>
     <div id="word-overlay">
       <div class="decl">お前は俺の<br>『<input id="word-input" type="text" maxlength="2" autocomplete="off">』だ…!!</div>
@@ -712,6 +716,7 @@ button{font-family:inherit;cursor:pointer}
   <!-- ===== Appearance movie ===== -->
   <section id="scr-movie" class="screen">
     <video id="appear-video" src="assets/hime-appearance.mp4" playsinline preload="none"></video>
+    <div class="vid-load">読み込み中…</div>
     <div class="tap-hint">タップでスキップ</div>
     <div id="guide-card">
       <div class="g-card">
@@ -759,7 +764,7 @@ button{font-family:inherit;cursor:pointer}
       <div class="btxt"><div class="l1" id="bomb-l1"></div><div class="l2" id="bomb-l2"></div></div>
     </div></div>
     <div id="seq-overlay"><div id="seq-text"></div></div>
-    <div id="clear-movie-wrap"><video id="clear-video" src="assets/clear-movie.mp4" playsinline preload="none"></video></div>
+    <div id="clear-movie-wrap"><video id="clear-video" src="assets/clear-movie.mp4" playsinline preload="none"></video><div class="vid-load">読み込み中…</div></div>
   </section>
 
   <!-- ===== Game over (MINE rampage) ===== -->
@@ -1330,16 +1335,30 @@ $("#set-bgm-mute").addEventListener("click", () => { SET.bgmMute = !SET.bgmMute;
 $("#set-se-mute").addEventListener("click", () => { SET.seMute = !SET.seMute; saveSettings(); applySettings(); SE.ui(); });
 applySettings();
 
+/* v1.26.4：回線が遅い環境でムービーが黙ってスキップされる問題への対策。
+   再生を試み、データが足りなければ「読み込み中…」を出して canplay のたびに再生を再試行し、
+   timeoutMs を超えたら従来のフォールバック（onGiveUp）に進む。 */
+function playVideoWithWait(video, screenEl, onGiveUp, timeoutMs){
+  const loadingEl = screenEl ? screenEl.querySelector(".vid-load") : null;
+  let done = false;
+  const hideLoad = () => { if (loadingEl) loadingEl.classList.remove("on"); };
+  const cleanup = () => { video.removeEventListener("playing", onPlay); video.removeEventListener("canplay", onCan); };
+  const onPlay = () => { if (done) return; done = true; hideLoad(); cleanup(); };
+  const onCan = () => { if (!done) attempt(); };
+  const attempt = () => { try { const p = video.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {} };
+  video.addEventListener("playing", onPlay);
+  video.addEventListener("canplay", onCan);
+  attempt();
+  setTimeout(() => { if (!done && loadingEl && video.readyState < 3) loadingEl.classList.add("on"); }, 500);
+  setTimeout(() => { if (!done) { done = true; hideLoad(); cleanup(); onGiveUp(); } }, timeoutMs || 9000);
+}
 function startOp(){
   if (opActive) return;
   opActive = true;
   preloadEl(titleBgm); // Q-14：タイトル曲はOP再生中（約10秒）に先読みする
   showScreen("scr-op");
   try { opVideo.currentTime = 0; } catch (e) {}
-  try {
-    const p = opVideo.play();
-    if (p && p.catch) p.catch(() => finishOp());
-  } catch (e) { finishOp(); }
+  playVideoWithWait(opVideo, $("#scr-op"), () => finishOp(), 9000);
 }
 function finishOp(){
   if (!opActive) return;
@@ -1372,10 +1391,15 @@ function introShow(id){
   if (id) $("#" + id).classList.add("on");
 }
 function startIntro(){
-  preloadMovie();
-  try { brainVideo.preload = "auto"; brainVideo.load(); } catch (e) {} // v1.24.3：脳内ムービー（2.8MB）を導入の間に読み切る（開始時のデコード待ち・カクつき防止）
-  try { const cmv = $("#clear-video"); cmv.preload = "auto"; cmv.load(); } catch (e) {} // v1.26.0：クリアムービー（3MB）も導入の間に先読みする
-  preloadEl(mainBgm); // Q-14：本編曲（タップ送りの導入の間に読み切る）
+  /* v1.26.4：先読みの優先順位付け。最初に必要な脳内ムービー（2.8MB）に帯域を集中させ、
+     登場ムービーと本編曲は脳内ムービーの canplay 後（または6秒後）に開始する。
+     クリアムービーの先読みは startGame 側へ移動（使うのは数分後なのでそれで十分間に合う）。
+     旧仕様は4ファイル約9.5MBが同時読み込みで競合し、遅い回線では脳内ムービーが間に合わず再生されなかった */
+  try { brainVideo.preload = "auto"; brainVideo.load(); } catch (e) {}
+  let deferred = false;
+  const deferPreload = () => { if (deferred) return; deferred = true; preloadMovie(); preloadEl(mainBgm); };
+  if (brainVideo.readyState >= 3) deferPreload();
+  else { brainVideo.addEventListener("canplay", deferPreload, { once: true }); setTimeout(deferPreload, 6000); }
   initImgs();         // Q-14：STG用画像（背景・姫）も導入の間に読み始める
   introName = rand(D.displayNames);
   introStep = 0;
@@ -1558,7 +1582,8 @@ function showWordInput(withMovie, prefill){
   $("#scr-word").classList.remove("playing");
   $("#scr-word").classList.remove("ended");
   if (withMovie) {
-    try { brainVideo.preload = "auto"; brainVideo.currentTime = 0; brainVideo.playbackRate = 1.2; const pr = brainVideo.play(); if (pr && pr.catch) pr.catch(() => finishBrain(false)); } catch (e) { finishBrain(false); } // v1.25.6：脳内ムービーは1.2倍速（本人の指示）
+    try { brainVideo.preload = "auto"; brainVideo.currentTime = 0; brainVideo.playbackRate = 1.2; } catch (e) {} // v1.25.6：脳内ムービーは1.2倍速（本人の指示）
+    playVideoWithWait(brainVideo, $("#scr-word"), () => finishBrain(false), 9000); // v1.26.4：読み込み待ち対応（遅い回線でも黙ってスキップしない）
   } else {
     finishBrain(false); // リトライ等：ラストカット画の上に即入力
   }
@@ -1587,10 +1612,7 @@ function playAppearance(word){
   movieActive = true;
   showScreen("scr-movie");
   try { movieVideo.currentTime = 0; } catch (e) {}
-  try {
-    const p = movieVideo.play();
-    if (p && p.catch) p.catch(() => finishMovie());
-  } catch (e) { finishMovie(); }
+  playVideoWithWait(movieVideo, $("#scr-movie"), () => finishMovie(), 9000); // v1.26.4：読み込み待ち対応
 }
 function finishMovie(){
   if (!movieActive) return;
@@ -1727,6 +1749,7 @@ function startGame(word){
   startMainBgm();
   preloadEl(resultBgm);   // Q-14：リザルト曲・ゲームオーバー曲はSTG開始時に先読み（使うのは数分先）
   preloadEl(gameoverBgm);
+  try { const cmv = $("#clear-video"); if (cmv.preload !== "auto") { cmv.preload = "auto"; cmv.load(); } } catch (e) {} // v1.26.4：クリアムービーの先読みはここへ移動（v1.26.0〜1.26.3は導入時だったが、脳内ムービーとの帯域競合を避ける）
   initImgs();
   lsSet(LS.plays, (lsGet(LS.plays, 0) || 0) + 1);
   G.word = word;
@@ -2742,19 +2765,30 @@ function startClearMovie(ct){
   clearMovieCt = ct; clearMovieDone = false;
   const wrap = $("#clear-movie-wrap"), v = $("#clear-video");
   wrap.classList.add("on");
-  try {
-    v.currentTime = 0;
-    v.volume = bgmLevel();
-    v.muted = false;
-    const pr = v.play();
-    if (pr && pr.catch) pr.catch(() => { // 音声付き再生が弾かれたらミュートで再生し直す
-      v.muted = true;
-      const pr2 = v.play();
-      if (pr2 && pr2.catch) pr2.catch(() => finishClearMovie());
-    });
-  } catch (e) { finishClearMovie(); return; }
+  try { v.currentTime = 0; v.volume = bgmLevel(); v.muted = false; } catch (e) {}
+  /* v1.26.4：読み込み待ち対応。データ不足なら「読み込み中…」を出して待ち、再生が始まったら
+     保険タイマーを再生開始起点の12.5秒に張り直す。9秒待っても始まらなければリザルトへ進む */
+  const loadEl = wrap.querySelector(".vid-load");
+  let started = false;
+  const onPlay = () => {
+    started = true;
+    if (loadEl) loadEl.classList.remove("on");
+    v.removeEventListener("playing", onPlay);
+    clearTimeout(clearMovieTimer);
+    clearMovieTimer = setTimeout(finishClearMovie, 12500); // 終了イベントが来ない場合の保険（再生開始起点）
+  };
+  v.addEventListener("playing", onPlay);
+  const tryPlay = (muted) => {
+    try {
+      v.muted = muted;
+      const pr = v.play();
+      if (pr && pr.catch) pr.catch(() => { if (!muted) tryPlay(true); }); // 音声付き再生が弾かれたらミュートで再生し直す
+    } catch (e) { if (!muted) tryPlay(true); }
+  };
+  tryPlay(false);
+  setTimeout(() => { if (!started && !clearMovieDone && v.readyState < 3 && loadEl) loadEl.classList.add("on"); }, 500);
   clearTimeout(clearMovieTimer);
-  clearMovieTimer = setTimeout(finishClearMovie, 12500); // 終了イベントが来ない場合の保険
+  clearMovieTimer = setTimeout(() => { if (!started) finishClearMovie(); }, 9000);
 }
 function finishClearMovie(){
   if (clearMovieDone) return;
